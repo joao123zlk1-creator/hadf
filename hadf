@@ -1,0 +1,214 @@
+-- ZenoneTop | Instant TP - Anti-Rollback (Server Ownership Bypass)
+-- Game: Steal a Brainrot | All Gears Mode
+-- [ F ] Teleportar | [ SHIFT+F ] Redefinir local
+
+local Players          = game:GetService("Players")
+local RunService       = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local TweenService     = game:GetService("TweenService")
+local PhysicsService   = game:GetService("PhysicsService")
+
+local LocalPlayer = Players.LocalPlayer
+local savedCFrame = nil
+local debounce    = false
+
+-- ==================== GUI ====================
+
+local ScreenGui = Instance.new("ScreenGui")
+ScreenGui.Name = "ZTGui_" .. tostring(math.random(1e5, 9e5))
+ScreenGui.ResetOnSpawn = false
+ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+pcall(function() ScreenGui.Parent = game:GetService("CoreGui") end)
+if not ScreenGui.Parent or ScreenGui.Parent == nil then
+    ScreenGui.Parent = LocalPlayer.PlayerGui
+end
+
+local MainFrame = Instance.new("Frame")
+MainFrame.Name = "Main"
+MainFrame.Size = UDim2.new(0, 220, 0, 110)
+MainFrame.Position = UDim2.new(0, 12, 0, 12)
+MainFrame.BackgroundColor3 = Color3.fromRGB(28, 26, 34)
+MainFrame.BorderSizePixel = 0
+MainFrame.Active = true
+MainFrame.Draggable = true
+MainFrame.Parent = ScreenGui
+
+local function addCorner(parent, radius)
+    local c = Instance.new("UICorner")
+    c.CornerRadius = UDim.new(0, radius or 10)
+    c.Parent = parent
+end
+addCorner(MainFrame, 10)
+
+local stroke = Instance.new("UIStroke")
+stroke.Color = Color3.fromRGB(80, 60, 110)
+stroke.Thickness = 1.5
+stroke.Parent = MainFrame
+
+local TitleBar = Instance.new("Frame")
+TitleBar.Size = UDim2.new(1, 0, 0, 30)
+TitleBar.BackgroundColor3 = Color3.fromRGB(18, 16, 24)
+TitleBar.BorderSizePixel = 0
+TitleBar.Parent = MainFrame
+addCorner(TitleBar, 10)
+
+local TitleFix = Instance.new("Frame")
+TitleFix.Size = UDim2.new(1, 0, 0, 10)
+TitleFix.Position = UDim2.new(0, 0, 1, -10)
+TitleFix.BackgroundColor3 = Color3.fromRGB(18, 16, 24)
+TitleFix.BorderSizePixel = 0
+TitleFix.Parent = TitleBar
+
+local TitleLabel = Instance.new("TextLabel")
+TitleLabel.Size = UDim2.new(1, -40, 1, 0)
+TitleLabel.Position = UDim2.new(0, 10, 0, 0)
+TitleLabel.BackgroundTransparency = 1
+TitleLabel.Text = "❋ ZenoneTop ❋"
+TitleLabel.TextColor3 = Color3.fromRGB(220, 200, 255)
+TitleLabel.TextSize = 13
+TitleLabel.Font = Enum.Font.GothamBold
+TitleLabel.TextXAlignment = Enum.TextXAlignment.Left
+TitleLabel.Parent = TitleBar
+
+local CloseBtn = Instance.new("TextButton")
+CloseBtn.Size = UDim2.new(0, 20, 0, 20)
+CloseBtn.Position = UDim2.new(1, -24, 0, 5)
+CloseBtn.BackgroundColor3 = Color3.fromRGB(200, 50, 70)
+CloseBtn.Text = "✕"
+CloseBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+CloseBtn.TextSize = 11
+CloseBtn.Font = Enum.Font.GothamBold
+CloseBtn.BorderSizePixel = 0
+CloseBtn.Parent = TitleBar
+addCorner(CloseBtn, 20)
+CloseBtn.MouseButton1Click:Connect(function() ScreenGui:Destroy() end)
+
+local StatusLabel = Instance.new("TextLabel")
+StatusLabel.Size = UDim2.new(1, -20, 0, 36)
+StatusLabel.Position = UDim2.new(0, 10, 0, 38)
+StatusLabel.BackgroundColor3 = Color3.fromRGB(38, 34, 50)
+StatusLabel.TextColor3 = Color3.fromRGB(180, 170, 210)
+StatusLabel.Text = "📍 Nenhum local salvo"
+StatusLabel.TextSize = 12
+StatusLabel.Font = Enum.Font.Gotham
+StatusLabel.TextWrapped = true
+StatusLabel.BorderSizePixel = 0
+StatusLabel.Parent = MainFrame
+addCorner(StatusLabel, 7)
+
+local HintLabel = Instance.new("TextLabel")
+HintLabel.Size = UDim2.new(1, -20, 0, 22)
+HintLabel.Position = UDim2.new(0, 10, 0, 80)
+HintLabel.BackgroundTransparency = 1
+HintLabel.Text = "[ F ] TP  |  [ SHIFT+F ] Novo local"
+HintLabel.TextColor3 = Color3.fromRGB(120, 110, 150)
+HintLabel.TextSize = 10
+HintLabel.Font = Enum.Font.Gotham
+HintLabel.Parent = MainFrame
+
+-- ==================== STATUS ====================
+
+local function setStatus(text, color)
+    StatusLabel.Text = text
+    StatusLabel.TextColor3 = color or Color3.fromRGB(180, 170, 210)
+    local t1 = TweenService:Create(StatusLabel, TweenInfo.new(0.12), {BackgroundColor3 = Color3.fromRGB(60,50,90)})
+    t1:Play()
+    t1.Completed:Connect(function()
+        TweenService:Create(StatusLabel, TweenInfo.new(0.3), {BackgroundColor3 = Color3.fromRGB(38,34,50)}):Play()
+    end)
+end
+
+-- ==================== TELEPORTE ====================
+--[[
+    PROBLEMA: Em jogos como Steal a Brainrot, durante duelos o servidor
+    tem Network Ownership do HumanoidRootPart. Qualquer mudança de CFrame
+    feita pelo cliente é sobrescrita pelo servidor no próximo replication tick.
+
+    SOLUÇÃO - Pipeline de 4 etapas:
+
+    1. sethiddenproperty(hrp, "NetworkOwnershipRule", 0)
+       Força o cliente a reclamar ownership do HRP localmente.
+       Valor 0 = Automatic (o executor força para o cliente).
+       Isso faz o servidor parar de replicar a posição para nós.
+
+    2. Zerar AssemblyLinearVelocity e AssemblyAngularVelocity
+       Remove qualquer momentum que causaria o servidor rejeitar a posição.
+
+    3. Aplicar CFrame diretamente (instantâneo, sem steps).
+
+    4. Aguardar 2 Heartbeats e restaurar o estado físico.
+       Hearbeat:Wait() garante que o motor de física processe a nova posição
+       antes de qualquer replicação server->client acontecer.
+]]
+
+local function instantTP(targetCF)
+    local char = LocalPlayer.Character
+    if not char then return end
+
+    local hrp      = char:FindFirstChild("HumanoidRootPart")
+    local humanoid = char:FindFirstChildOfClass("Humanoid")
+    if not hrp or not humanoid then return end
+
+    -- Etapa 1: Tenta forçar network ownership para o cliente
+    pcall(function()
+        sethiddenproperty(hrp, "NetworkOwnershipRule", 0)
+    end)
+
+    -- Etapa 2: Zera velocidade para evitar rejeição por trajetória inválida
+    hrp.AssemblyLinearVelocity  = Vector3.zero
+    hrp.AssemblyAngularVelocity = Vector3.zero
+
+    -- Etapa 3: Aplica CFrame instantaneamente
+    hrp.CFrame = targetCF
+
+    -- Etapa 4: Aguarda o motor de física registrar a nova posição
+    RunService.Heartbeat:Wait()
+    RunService.Heartbeat:Wait()
+
+    -- Zera velocidade novamente após assentar
+    hrp.AssemblyLinearVelocity  = Vector3.zero
+    hrp.AssemblyAngularVelocity = Vector3.zero
+end
+
+-- ==================== INPUT ====================
+
+UserInputService.InputBegan:Connect(function(input, processed)
+    if processed then return end
+    if input.KeyCode ~= Enum.KeyCode.F then return end
+    if debounce then return end
+    debounce = true
+
+    local char = LocalPlayer.Character
+    local hrp  = char and char:FindFirstChild("HumanoidRootPart")
+
+    if not hrp then
+        setStatus("❌ Personagem não encontrado", Color3.fromRGB(255, 100, 100))
+        task.wait(0.4)
+        debounce = false
+        return
+    end
+
+    local shift = UserInputService:IsKeyDown(Enum.KeyCode.LeftShift)
+               or UserInputService:IsKeyDown(Enum.KeyCode.RightShift)
+
+    if savedCFrame == nil or shift then
+        savedCFrame = hrp.CFrame
+        local p = savedCFrame.Position
+        setStatus(
+            string.format("📍 Local salvo!\n%.1f, %.1f, %.1f", p.X, p.Y, p.Z),
+            Color3.fromRGB(100, 220, 140)
+        )
+    else
+        instantTP(savedCFrame)
+        local p = savedCFrame.Position
+        setStatus(
+            string.format("⚡ Teleportado!\n%.1f, %.1f, %.1f", p.X, p.Y, p.Z),
+            Color3.fromRGB(100, 200, 255)
+        )
+    end
+
+    task.wait(0.35)
+    debounce = false
+end)
+
+print("[ZenoneTop] Pronto. F = TP para local salvo | SHIFT+F = redefinir local")
